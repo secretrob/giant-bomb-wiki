@@ -1,5 +1,6 @@
 local p = {}
 local cargo = mw.ext.cargo
+local CONCEPT = "GB_Cargo_Concept"
 
 local function getSafe(result, field, isList)
     local value = result[field] or ""
@@ -31,9 +32,15 @@ local function sqlLike(value)
     return tostring(value):gsub("\\", "\\\\"):gsub("([%%_])", "\\%1"):gsub("'", "\\'")
 end
 
-local function cargoQuery(tableName, fields, where, orderBy, limit, offset)
-    return cargo.query(tableName, fields, {
+local function cargoQuery(fields, where, orderBy, limit, offset, byEdit)
+    local tables, join = CONCEPT, nil
+    if byEdit then
+        tables = CONCEPT .. ",_pageData"
+        join = CONCEPT .. "._pageID=_pageData._pageID"
+    end
+    return cargo.query(tables, fields, {
         where = where,
+        join = join,
         orderBy = orderBy,
         limit = limit,
         offset = offset,
@@ -41,7 +48,7 @@ local function cargoQuery(tableName, fields, where, orderBy, limit, offset)
 end
 
 local function cargoCount(where)
-    local rows = cargoQuery("GB_Cargo_Concept", "COUNT(*)=count", where, nil, 1, 0)
+    local rows = cargoQuery("COUNT(*)=count", where, nil, 1, 0)
     return rows and rows[1] and tonumber(rows[1].count) or 0
 end
 
@@ -60,8 +67,14 @@ function p.render(frame)
         currentLetter = "All"
     end
 
-    local sortField = sortFilter == "name" and "Name" or "_pageID"
-    local sortOrder = sortFilter == "name" and "ASC" or "DESC"
+    local orderBy = "GB_Cargo_Concept._pageID DESC"
+    local byEdit = false
+    if sortFilter == "name" then
+        orderBy = "Name ASC"
+    elseif sortFilter == "latest" then
+        orderBy = "_pageData._modificationDate DESC, GB_Cargo_Concept._pageID DESC"
+        byEdit = true
+    end
     local conditions = {}
 
     if currentLetter ~= "All" then
@@ -81,21 +94,38 @@ function p.render(frame)
         if clean:find("%S") then
             local searchConditions = {}
             for word in clean:gmatch("%S+") do
-                local like = "'%" .. sqlLike(word) .. "%'"
-                table.insert(searchConditions, "(Name LIKE " .. like
-                    .. " OR Aliases HOLDS LIKE " .. like
-                    .. " OR _pageName LIKE " .. like .. ")")
+                local like = "'%" .. sqlLike(mw.ustring.lower(word)) .. "%'"
+                table.insert(searchConditions, "(LOWER(Name) LIKE " .. like
+                    .. " OR LOWER(Aliases__full) LIKE " .. like
+                    .. " OR LOWER(GB_Cargo_Concept._pageName) LIKE " .. like .. ")")
             end
             table.insert(conditions, "(" .. table.concat(searchConditions, " AND ") .. ")")
         end
     end
 
     local where = #conditions > 0 and table.concat(conditions, " AND ") or nil
-    local fields = "Name, Image, Deck, _pageName=PageName, _pageID=PageID"
-    local ok, results = pcall(cargoQuery, "GB_Cargo_Concept", fields,
-        where, sortField .. " " .. sortOrder, limit, offset)
-    if not ok or not results or #results == 0 then
-        return '<div class="no-results">No concepts found for ' .. currentLetter .. '</div>'
+    local fields = "Name, Image, Deck, GB_Cargo_Concept._pageName=PageName, "
+        .. "GB_Cargo_Concept._pageID=PageID"
+    local ok, results = pcall(cargoQuery, fields, where, orderBy, limit, offset, byEdit)
+    if byEdit and not ok then
+        ok, results = pcall(cargoQuery, fields, where, "GB_Cargo_Concept._pageID DESC",
+            limit, offset)
+    end
+    if not ok then
+        return '<div class="no-results">Unable to load concepts. Please try again.</div>'
+    end
+    if not results or #results == 0 then
+        local message = mw.html.create("div"):addClass("no-results")
+        message:wikitext("No concepts found")
+        if searchFilter:find("%S") then
+            message:wikitext(' for "'):wikitext(mw.text.nowiki(searchFilter)):wikitext('"')
+        end
+        if currentLetter ~= "All" then
+            message:wikitext(' using Starts With "')
+                :wikitext(mw.text.nowiki(currentLetter))
+                :wikitext('"')
+        end
+        return tostring(message)
     end
 
     local html = mw.html.create("div"):addClass("listing-grid")

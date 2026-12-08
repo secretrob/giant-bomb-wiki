@@ -98,8 +98,18 @@ function p.render(frame)
     end
 
     local function noResultsDiv()
-        local what = searchFilter ~= "" and ('"' .. searchFilter .. '"') or platform
-        return '<div class="no-results">No games found for ' .. what .. '</div>'
+        local message = mw.html.create("div"):addClass("no-results")
+        message:wikitext("No games found")
+        if searchFilter:find("%S") then
+            message:wikitext(' for "'):wikitext(mw.text.nowiki(searchFilter)):wikitext('"')
+        end
+        if platform ~= "All" then
+            local platformTitle = platform:match("^[^/]+/(.*)$") or platform
+            message:wikitext(' on platform "')
+                :wikitext(mw.text.nowiki(platformTitle))
+                :wikitext('"')
+        end
+        return tostring(message)
     end
 
     local conditions = {}
@@ -201,7 +211,13 @@ function p.render(frame)
             local start = name:find(term, 1, true)
             if start == 1 then return 1 end
             if start and name:sub(start - 1, start - 1):match("[%s%-/(:.]" ) then return 2 end
-            return start and 3 or 4
+            if start then return 3 end
+            for word in term:gmatch("%S+") do
+                if not name:find(word, 1, true) then
+                    return 4
+                end
+            end
+            return 3
         end
         for _, row in ipairs(matches) do
             local name = mw.ustring.lower(displayName(row))
